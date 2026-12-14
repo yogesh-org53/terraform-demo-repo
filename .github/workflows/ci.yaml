@@ -1,0 +1,140 @@
+name: Terraform Platform
+on:
+  push: 
+    branches: [main]
+  pull_request: 
+    branches: [main]
+  workflow_dispatch: 
+    inputs: 
+      action:
+        description: 'Terraform action'
+        required: true
+        default: 'plan'
+        type: choice
+        options: [plan,apply]
+permissions: 
+  id-token: write #required for AWS
+  contents: read
+  pull-requests: write
+concurrency:
+  group: terraform-dev
+  cancel-in-progress: false
+env:
+  TF_VERSION: '1.16.4'
+  AWS_REGION: ap-south-1
+jobs:
+  checks:
+    name: Lint and Security Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source Code
+        uses: actions/checkout@v4
+      - name: Setup Terraform 
+        uses: hashicorp/setup-terraform@v4
+        with: 
+          terraform_version: ${{env.TF_VERSION}}
+      - name: Terraform fmt (whole repo)          # CHANGED: runs from repo root
+        run: terraform fmt -check -recursive -diff
+      - name: Terraform validate
+        working-directory: env/dev
+        run: |
+          terraform init -backend=false -input=false -lockfile=readonly
+          terraform validate
+      - name: Steup TFLint
+        uses: terraform-linters/setup-tflint@v4
+      - name: TFLint
+        env:
+          GITHUB_TOKEN: ${{github.token}}
+        run: |
+          tflint --init --config "$GITHUB_WORKSPACE/.tflint.hcl"
+          tflint --recursive --config "$GITHUB_WORKSPACE/.tflint.hcl"
+      - name: Checkov
+        run: |
+          pip install checkov
+          checkov -d . --framework terraform --check CKV_AWS_24,CKV_AWS_145 --compact
+  plan:
+    name: Terraform plan
+    needs: checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: env/dev
+    steps:
+      - name: Checkout source Code
+        uses: actions/checkout@v4
+      - name: Configure AWS
+        uses: aws-actions/configure-aws-credentials@v4
+        with: 
+          role-to-assume: arn:aws:iam::${{secrets.ACCOUNT_ID}}:role/terraform-plan-role
+          aws-region: ${{env.AWS_REGION}}
+      - name: Setup Terraform 
+        uses: hashicorp/setup-terraform@v4
+        with: 
+          terraform_version: ${{env.TF_VERSION}}
+      - name: Terraform init
+        id: init
+        run: terraform init
+      - name: Terraform plan
+        id: plan
+        run: terraform plan -out=tfplan
+      - name: Plan as text
+        run: terraform show -no-color tfplan > plan.txt
+      - name: Show plan in run summary
+        run: cat plan.txt > "$GITHUB_STEP_SUMMARY"
+      - name: Comment plan on PR
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with: 
+          script: |
+            const plan = require('fs').readFileSync('env/dev/plan.txt', 'utf8');
+            await github.rest.issues.createComment({
+              ...context.repo,
+              issue_number: context.issue.number,
+              body: "### Terraform plan: env/dev\n```\n" + plan.slice(0, 60000) + "\n```"
+            });
+      - name: Check plan status
+        if: steps.plan.outcome == 'failure'
+        run: exit 1
+      - name: Upload Plan file
+        if: steps.plan.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with: 
+          name: tfplan
+          path: env/dev/tfplan
+          retention-days: 1
+  apply:
+    name: Terraform Apply
+    runs-on: ubuntu-latest
+    needs: plan
+    if: |
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && inputs.action == 'apply'))
+    environment: dev
+    defaults:
+      run: 
+        working-directory: env/dev
+    steps:
+      - name: Checkout source Code
+        uses: actions/checkout@v4
+      - name: Configure AWS
+        uses: aws-actions/configure-aws-credentials@v4
+        with: 
+          role-to-assume: arn:aws:iam::${{secrets.ACCOUNT_ID}}:role/terraform-apply-role
+          aws-region: ${{env.AWS_REGION}}
+      - name: Setup Terraform 
+        uses: hashicorp/setup-terraform@v4
+        with: 
+          terraform_version: ${{env.TF_VERSION}}
+      - name: Terraform init
+        run: terraform init
+      - name: Download Plan File
+        uses: actions/download-artifact@v7
+        with: 
+          name: tfplan
+          path: env/dev
+      - name: Terraform Apply
+        run: |
+          terraform apply \
+          -auto-approve \
+          tfplan
