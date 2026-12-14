@@ -1,5 +1,4 @@
 data "aws_region" "current" {}
-data "aws_availability_zones" "available" {}
 resource "aws_vpc" "this" {
   cidr_block = var.cidr
   tags = {
