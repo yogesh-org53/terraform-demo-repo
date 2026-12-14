@@ -1,25 +1,25 @@
 variable "project" {
-    description = "Project Name"
-    type = string
+  description = "Project Name"
+  type        = string
 }
 variable "vpc_id" {
-    type = string
+  type = string
 }
 variable "public_subnet_ids" {
-    type = list(string)
+  type = list(string)
 }
 variable "private_subnet_ids" {
-    type = list(string)
+  type = list(string)
 }
 variable "image_id" {
-    type = string
+  type = string
 }
 variable "instance_type" {
-    type = string
+  type = string
 }
 variable "user_data" {
-    description = "User data script content (plain text, module handles base64)"
-    type =string
-    default = null
+  description = "User data script content (plain text, module handles base64)"
+  type        = string
+  default     = null
 }
 
