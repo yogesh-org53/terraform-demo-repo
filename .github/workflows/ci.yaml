@@ -15,7 +15,7 @@ on:
 permissions: 
   id-token: write #required for AWS
   contents: read
-  pull_requests: write
+  pull-requests: write
 concurrency:
   group: terraform-dev
   cancel-in-progress: false
